@@ -5,25 +5,19 @@ from rasterio.windows import Window
 from pathlib import Path
 from tqdm import tqdm
 
-def create_h5_datasets(f, patch_size, s1_channels=3, s2_channels=6):
+def create_h5_datasets(f, patch_size, channels):
     d = {}
-    # S1
-    d['s1_t1'] = f.create_dataset('s1_t1', shape=(0, s1_channels, patch_size, patch_size), maxshape=(None, s1_channels, patch_size, patch_size), dtype='float32')
-    d['s1_t2'] = f.create_dataset('s1_t2', shape=(0, s1_channels, patch_size, patch_size), maxshape=(None, s1_channels, patch_size, patch_size), dtype='float32')
-    # S2
-    d['s2_t1'] = f.create_dataset('s2_t1', shape=(0, s2_channels, patch_size, patch_size), maxshape=(None, s2_channels, patch_size, patch_size), dtype='float32')
-    d['s2_t2'] = f.create_dataset('s2_t2', shape=(0, s2_channels, patch_size, patch_size), maxshape=(None, s2_channels, patch_size, patch_size), dtype='float32')
-    # Label
+    d['t1'] = f.create_dataset('t1', shape=(0, channels, patch_size, patch_size), maxshape=(None, channels, patch_size, patch_size), dtype='float32')
+    d['t2'] = f.create_dataset('t2', shape=(0, channels, patch_size, patch_size), maxshape=(None, channels, patch_size, patch_size), dtype='float32')
     d['label'] = f.create_dataset('label', shape=(0, patch_size, patch_size), maxshape=(None, patch_size, patch_size), dtype='int64')
     return d
 
-def append_to_h5(d, s1_t1, s1_t2, s2_t1, s2_t2, label, idx):
-    for k in d.keys():
-        d[k].resize(idx + 1, axis=0)
-    d['s1_t1'][idx] = s1_t1
-    d['s1_t2'][idx] = s1_t2
-    d['s2_t1'][idx] = s2_t1
-    d['s2_t2'][idx] = s2_t2
+def append_to_h5(d, t1, t2, label, idx):
+    d['t1'].resize(idx + 1, axis=0)
+    d['t2'].resize(idx + 1, axis=0)
+    d['label'].resize(idx + 1, axis=0)
+    d['t1'][idx] = t1
+    d['t2'][idx] = t2
     d['label'][idx] = label.astype(np.int64)
 
 def extract_unimodal_patches(
@@ -52,23 +46,34 @@ def extract_unimodal_patches(
         train_row_limit = int(0.6 * n_rows)
         val_row_limit = int(0.8 * n_rows)
         
-        with h5py.File(out_dir / "train.h5", 'w') as f_train, \
-             h5py.File(out_dir / "val.h5", 'w') as f_val, \
-             h5py.File(out_dir / "test.h5", 'w') as f_test:
+        # Open 6 separate files
+        with h5py.File(out_dir / "s1_train.h5", 'w') as f_s1_train, \
+             h5py.File(out_dir / "s1_val.h5", 'w') as f_s1_val, \
+             h5py.File(out_dir / "s1_test.h5", 'w') as f_s1_test, \
+             h5py.File(out_dir / "s2_train.h5", 'w') as f_s2_train, \
+             h5py.File(out_dir / "s2_val.h5", 'w') as f_s2_val, \
+             h5py.File(out_dir / "s2_test.h5", 'w') as f_s2_test:
             
-            d_train = create_h5_datasets(f_train, patch_size)
-            d_val = create_h5_datasets(f_val, patch_size)
-            d_test = create_h5_datasets(f_test, patch_size)
+            d_s1 = {
+                'train': create_h5_datasets(f_s1_train, patch_size, 3),
+                'val': create_h5_datasets(f_s1_val, patch_size, 3),
+                'test': create_h5_datasets(f_s1_test, patch_size, 3)
+            }
+            d_s2 = {
+                'train': create_h5_datasets(f_s2_train, patch_size, 6),
+                'val': create_h5_datasets(f_s2_val, patch_size, 6),
+                'test': create_h5_datasets(f_s2_test, patch_size, 6)
+            }
             
             counts = {'train': 0, 'val': 0, 'test': 0}
             
             for row in tqdm(range(n_rows), desc="Extracting patches"):
                 if row < train_row_limit:
-                    split, d_current = 'train', d_train
+                    split = 'train'
                 elif row < val_row_limit:
-                    split, d_current = 'val', d_val
+                    split = 'val'
                 else:
-                    split, d_current = 'test', d_test
+                    split = 'test'
                     
                 for col in range(n_cols):
                     x = col * stride
@@ -87,10 +92,11 @@ def extract_unimodal_patches(
                     s2_t1 = (s2_data[0:6].astype(np.float32) / 10000.0)
                     s2_t2 = (s2_data[6:12].astype(np.float32) / 10000.0)
                     
-                    append_to_h5(d_current, s1_t1, s1_t2, s2_t1, s2_t2, label, counts[split])
+                    append_to_h5(d_s1[split], s1_t1, s1_t2, label, counts[split])
+                    append_to_h5(d_s2[split], s2_t1, s2_t2, label, counts[split])
                     counts[split] += 1
             
-            print(f"Extraction complete! Train: {counts['train']}, Val: {counts['val']}, Test: {counts['test']} patches.")
+            print(f"Extraction complete! Train: {counts['train']}, Val: {counts['val']}, Test: {counts['test']} patches per sensor.")
 
 if __name__ == "__main__":
     base_dir = Path("c:/data_thesis/data_raw")

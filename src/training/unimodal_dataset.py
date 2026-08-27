@@ -21,7 +21,7 @@ class UnimodalDataset(Dataset):
             raise ValueError("Sensor must be 's1' or 's2'")
             
         with h5py.File(h5_path, 'r') as f:
-            self.n_samples = f[f'{self.sensor}_t1'].shape[0]
+            self.n_samples = f['t1'].shape[0]
             
     def __len__(self):
         return self.n_samples
@@ -30,8 +30,8 @@ class UnimodalDataset(Dataset):
         if self.h5_file is None:
             self.h5_file = h5py.File(self.h5_path, 'r')
             
-        t1 = self.h5_file[f'{self.sensor}_t1'][idx]
-        t2 = self.h5_file[f'{self.sensor}_t2'][idx]
+        t1 = self.h5_file['t1'][idx]
+        t2 = self.h5_file['t2'][idx]
         label = self.h5_file['label'][idx]
         
         t1_tensor = torch.from_numpy(t1).float()
@@ -83,10 +83,10 @@ class UnimodalDataset(Dataset):
 
 def create_unimodal_loaders(data_dir: str, sensor: str, batch_size: int = 8, num_workers: int = 4) -> Tuple[DataLoader, DataLoader]:
     """
-    Creates dataloaders for the unimodal dataset reading train.h5 and val.h5
+    Creates dataloaders for the unimodal dataset reading sensor specific h5 files
     """
-    train_h5 = str(Path(data_dir) / 'train.h5')
-    val_h5 = str(Path(data_dir) / 'val.h5')
+    train_h5 = str(Path(data_dir) / f'{sensor}_train.h5')
+    val_h5 = str(Path(data_dir) / f'{sensor}_val.h5')
     
     train_dataset = UnimodalDataset(train_h5, sensor=sensor, augment=True)
     val_dataset = UnimodalDataset(val_h5, sensor=sensor, augment=False)
