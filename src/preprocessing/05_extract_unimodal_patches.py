@@ -7,9 +7,18 @@ from tqdm import tqdm
 
 def create_h5_datasets(f, patch_size, channels):
     d = {}
-    d['t1'] = f.create_dataset('t1', shape=(0, channels, patch_size, patch_size), maxshape=(None, channels, patch_size, patch_size), dtype='float32')
-    d['t2'] = f.create_dataset('t2', shape=(0, channels, patch_size, patch_size), maxshape=(None, channels, patch_size, patch_size), dtype='float32')
-    d['label'] = f.create_dataset('label', shape=(0, patch_size, patch_size), maxshape=(None, patch_size, patch_size), dtype='int64')
+    d['t1'] = f.create_dataset(
+        't1', shape=(0, channels, patch_size, patch_size), maxshape=(None, channels, patch_size, patch_size), 
+        dtype='float32', chunks=(1, channels, patch_size, patch_size), compression='lzf'
+    )
+    d['t2'] = f.create_dataset(
+        't2', shape=(0, channels, patch_size, patch_size), maxshape=(None, channels, patch_size, patch_size), 
+        dtype='float32', chunks=(1, channels, patch_size, patch_size), compression='lzf'
+    )
+    d['label'] = f.create_dataset(
+        'label', shape=(0, patch_size, patch_size), maxshape=(None, patch_size, patch_size), 
+        dtype='uint8', chunks=(1, patch_size, patch_size), compression='lzf'
+    )
     return d
 
 def append_to_h5(d, t1, t2, label, idx):
@@ -18,7 +27,7 @@ def append_to_h5(d, t1, t2, label, idx):
     d['label'].resize(idx + 1, axis=0)
     d['t1'][idx] = t1
     d['t2'][idx] = t2
-    d['label'][idx] = label.astype(np.int64)
+    d['label'][idx] = label.astype(np.uint8)
 
 def extract_unimodal_patches(
     s1_path: str,
@@ -35,16 +44,27 @@ def extract_unimodal_patches(
          rasterio.open(s2_path) as src_s2, \
          rasterio.open(label_path) as src_label:
         
+        assert src_s1.width == src_s2.width == src_label.width, "Lebar raster tidak sama!"
+        assert src_s1.height == src_s2.height == src_label.height, "Tinggi raster tidak sama!"
+        assert src_s1.transform == src_label.transform, "Transform S1 tidak cocok dengan label!"
+        assert src_s2.transform == src_label.transform, "Transform S2 tidak cocok dengan label!"
+        
         width = src_label.width
         height = src_label.height
         
-        print(f"Rasters opened. Dimensions: {width}x{height}")
+        print(f"Rasters opened and aligned. Dimensions: {width}x{height}")
         
         n_cols = (width - patch_size) // stride + 1
         n_rows = (height - patch_size) // stride + 1
         
+        # Beri gap sebesar patch_size antar wilayah split (dalam satuan baris)
+        # untuk mencegah data leakage karena overlap spasial.
+        gap_rows = patch_size // stride
+        
         train_row_limit = int(0.6 * n_rows)
-        val_row_limit = int(0.8 * n_rows)
+        val_row_start = train_row_limit + gap_rows
+        val_row_limit = val_row_start + int(0.2 * n_rows)
+        test_row_start = val_row_limit + gap_rows
         
         # Open 6 separate files
         with h5py.File(out_dir / "s1_train.h5", 'w') as f_s1_train, \
@@ -70,10 +90,13 @@ def extract_unimodal_patches(
             for row in tqdm(range(n_rows), desc="Extracting patches"):
                 if row < train_row_limit:
                     split = 'train'
-                elif row < val_row_limit:
+                elif val_row_start <= row < val_row_limit:
                     split = 'val'
-                else:
+                elif row >= test_row_start:
                     split = 'test'
+                else:
+                    continue # baris di zona gap, dilewati
+                    
                     
                 for col in range(n_cols):
                     x = col * stride

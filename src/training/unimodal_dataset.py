@@ -40,10 +40,17 @@ class UnimodalDataset(Dataset):
         
         # Heuristic normalization based on channel count
         if self.sensor == 's1':
-            t1_tensor = (t1_tensor + 25.0) / 25.0
-            t2_tensor = (t2_tensor + 25.0) / 25.0
-            t1_tensor = torch.clamp(t1_tensor, 0.0, 1.0)
-            t2_tensor = torch.clamp(t2_tensor, 0.0, 1.0)
+            # S1 (VV, VH, ratio)
+            # Normalization per channel explicitly to avoid ruining ratio
+            # Channel 0: VV (approx [-25, 0]) -> [0, 1]
+            t1_tensor[0] = torch.clamp((t1_tensor[0] + 25.0) / 25.0, 0.0, 1.0)
+            t2_tensor[0] = torch.clamp((t2_tensor[0] + 25.0) / 25.0, 0.0, 1.0)
+            # Channel 1: VH (approx [-35, -5]) -> [0, 1]
+            t1_tensor[1] = torch.clamp((t1_tensor[1] + 35.0) / 30.0, 0.0, 1.0)
+            t2_tensor[1] = torch.clamp((t2_tensor[1] + 35.0) / 30.0, 0.0, 1.0)
+            # Channel 2: VV/VH ratio dB (approx [0, 25]) -> [0, 1]
+            t1_tensor[2] = torch.clamp(t1_tensor[2] / 25.0, 0.0, 1.0)
+            t2_tensor[2] = torch.clamp(t2_tensor[2] / 25.0, 0.0, 1.0)
         elif self.sensor == 's2':
             t1_tensor = torch.clamp(t1_tensor, -1.0, 1.0)
             t2_tensor = torch.clamp(t2_tensor, -1.0, 1.0)
