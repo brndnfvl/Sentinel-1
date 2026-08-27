@@ -5,6 +5,27 @@ from rasterio.windows import Window
 from pathlib import Path
 from tqdm import tqdm
 
+def create_h5_datasets(f, patch_size, s1_channels=3, s2_channels=6):
+    d = {}
+    # S1
+    d['s1_t1'] = f.create_dataset('s1_t1', shape=(0, s1_channels, patch_size, patch_size), maxshape=(None, s1_channels, patch_size, patch_size), dtype='float32')
+    d['s1_t2'] = f.create_dataset('s1_t2', shape=(0, s1_channels, patch_size, patch_size), maxshape=(None, s1_channels, patch_size, patch_size), dtype='float32')
+    # S2
+    d['s2_t1'] = f.create_dataset('s2_t1', shape=(0, s2_channels, patch_size, patch_size), maxshape=(None, s2_channels, patch_size, patch_size), dtype='float32')
+    d['s2_t2'] = f.create_dataset('s2_t2', shape=(0, s2_channels, patch_size, patch_size), maxshape=(None, s2_channels, patch_size, patch_size), dtype='float32')
+    # Label
+    d['label'] = f.create_dataset('label', shape=(0, patch_size, patch_size), maxshape=(None, patch_size, patch_size), dtype='int64')
+    return d
+
+def append_to_h5(d, s1_t1, s1_t2, s2_t1, s2_t2, label, idx):
+    for k in d.keys():
+        d[k].resize(idx + 1, axis=0)
+    d['s1_t1'][idx] = s1_t1
+    d['s1_t2'][idx] = s1_t2
+    d['s2_t1'][idx] = s2_t1
+    d['s2_t2'][idx] = s2_t2
+    d['label'][idx] = label.astype(np.int64)
+
 def extract_unimodal_patches(
     s1_path: str,
     s2_path: str,
@@ -16,11 +37,6 @@ def extract_unimodal_patches(
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     
-    # We will save separate h5 files for S1 and S2 datasets
-    s1_h5_path = out_dir / "s1_dataset.h5"
-    s2_h5_path = out_dir / "s2_dataset.h5"
-    
-    # Open rasters
     with rasterio.open(s1_path) as src_s1, \
          rasterio.open(s2_path) as src_s2, \
          rasterio.open(label_path) as src_label:
@@ -33,21 +49,27 @@ def extract_unimodal_patches(
         n_cols = (width - patch_size) // stride + 1
         n_rows = (height - patch_size) // stride + 1
         
-        with h5py.File(s1_h5_path, 'w') as f_s1, h5py.File(s2_h5_path, 'w') as f_s2:
+        train_row_limit = int(0.6 * n_rows)
+        val_row_limit = int(0.8 * n_rows)
+        
+        with h5py.File(out_dir / "train.h5", 'w') as f_train, \
+             h5py.File(out_dir / "val.h5", 'w') as f_val, \
+             h5py.File(out_dir / "test.h5", 'w') as f_test:
             
-            # S1: T1 (3 bands), T2 (3 bands)
-            s1_t1_ds = f_s1.create_dataset('t1', shape=(0, 3, patch_size, patch_size), maxshape=(None, 3, patch_size, patch_size), dtype='float32')
-            s1_t2_ds = f_s1.create_dataset('t2', shape=(0, 3, patch_size, patch_size), maxshape=(None, 3, patch_size, patch_size), dtype='float32')
-            s1_label_ds = f_s1.create_dataset('label', shape=(0, patch_size, patch_size), maxshape=(None, patch_size, patch_size), dtype='int64')
+            d_train = create_h5_datasets(f_train, patch_size)
+            d_val = create_h5_datasets(f_val, patch_size)
+            d_test = create_h5_datasets(f_test, patch_size)
             
-            # S2: T1 (6 bands), T2 (6 bands)
-            s2_t1_ds = f_s2.create_dataset('t1', shape=(0, 6, patch_size, patch_size), maxshape=(None, 6, patch_size, patch_size), dtype='float32')
-            s2_t2_ds = f_s2.create_dataset('t2', shape=(0, 6, patch_size, patch_size), maxshape=(None, 6, patch_size, patch_size), dtype='float32')
-            s2_label_ds = f_s2.create_dataset('label', shape=(0, patch_size, patch_size), maxshape=(None, patch_size, patch_size), dtype='int64')
-            
-            valid_patches = 0
+            counts = {'train': 0, 'val': 0, 'test': 0}
             
             for row in tqdm(range(n_rows), desc="Extracting patches"):
+                if row < train_row_limit:
+                    split, d_current = 'train', d_train
+                elif row < val_row_limit:
+                    split, d_current = 'val', d_val
+                else:
+                    split, d_current = 'test', d_test
+                    
                 for col in range(n_cols):
                     x = col * stride
                     y = row * stride
@@ -57,36 +79,18 @@ def extract_unimodal_patches(
                     s1_data = src_s1.read(window=window)
                     s2_data = src_s2.read(window=window)
                     
-                    # Skip if nodata/padding
                     if np.all(s1_data == 0) or np.all(s2_data == 0):
                         continue
                     
-                    # Decode as per GEE script
                     s1_t1 = (s1_data[0:3].astype(np.float32) / 100.0)
                     s1_t2 = (s1_data[3:6].astype(np.float32) / 100.0)
-                    
                     s2_t1 = (s2_data[0:6].astype(np.float32) / 10000.0)
                     s2_t2 = (s2_data[6:12].astype(np.float32) / 10000.0)
                     
-                    # Append S1
-                    s1_t1_ds.resize(valid_patches + 1, axis=0)
-                    s1_t2_ds.resize(valid_patches + 1, axis=0)
-                    s1_label_ds.resize(valid_patches + 1, axis=0)
-                    s1_t1_ds[valid_patches] = s1_t1
-                    s1_t2_ds[valid_patches] = s1_t2
-                    s1_label_ds[valid_patches] = label.astype(np.int64)
-                    
-                    # Append S2
-                    s2_t1_ds.resize(valid_patches + 1, axis=0)
-                    s2_t2_ds.resize(valid_patches + 1, axis=0)
-                    s2_label_ds.resize(valid_patches + 1, axis=0)
-                    s2_t1_ds[valid_patches] = s2_t1
-                    s2_t2_ds[valid_patches] = s2_t2
-                    s2_label_ds[valid_patches] = label.astype(np.int64)
-                    
-                    valid_patches += 1
+                    append_to_h5(d_current, s1_t1, s1_t2, s2_t1, s2_t2, label, counts[split])
+                    counts[split] += 1
             
-            print(f"Extraction complete! Saved {valid_patches} patches.")
+            print(f"Extraction complete! Train: {counts['train']}, Val: {counts['val']}, Test: {counts['test']} patches.")
 
 if __name__ == "__main__":
     base_dir = Path("c:/data_thesis/data_raw")

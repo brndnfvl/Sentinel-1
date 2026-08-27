@@ -35,9 +35,10 @@ def main():
     model = model.to(device)
     
     # 2. Create Dataloaders
-    dataset_path = config['paths']['data_processed']
+    dataset_dir = config['paths']['data_processed']
     batch_size = config['training'].get('batch_size', 8)
-    train_loader, val_loader = create_unimodal_loaders(dataset_path, batch_size=batch_size)
+    sensor = 's1' if 'S1' in config['model']['name'] else 's2'
+    train_loader, val_loader = create_unimodal_loaders(dataset_dir, sensor, batch_size=batch_size)
     
     # 3. Criterion, Optimizer, Scheduler
     criterion = build_loss_from_config(config)

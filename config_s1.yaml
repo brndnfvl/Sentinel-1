@@ -1,6 +1,6 @@
 # config_s1.yaml
 paths:
-  data_processed: "c:/data_thesis/data_processed/unimodal_patches/s1_dataset.h5"
+  data_processed: "c:/data_thesis/data_processed/unimodal_patches"
   checkpoints: "c:/data_thesis/checkpoints_s1"
 
 model:
