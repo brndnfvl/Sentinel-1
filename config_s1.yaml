@@ -1,0 +1,36 @@
+# config_s1.yaml
+paths:
+  data_processed: "c:/data_thesis/data_processed/unimodal_patches/s1_dataset.h5"
+  checkpoints: "c:/data_thesis/checkpoints_s1"
+
+model:
+  name: "ChangeFormer_S1"
+  in_channels: 3
+  encoder_type: "mit_b1"
+  embed_dims: [64, 128, 320, 512]
+  num_heads: [1, 2, 5, 8]
+  mlp_ratios: [4, 4, 4, 4]
+  depths: [2, 2, 2, 2]
+  sr_ratios: [8, 4, 2, 1]
+  drop_rate: 0.0
+  attn_drop_rate: 0.0
+  drop_path_rate: 0.2
+  use_cross_attention: false
+  decoder_dim: 256
+  dropout: 0.1
+  fusion_dim: 64
+  fusion_num_heads: 4
+
+training:
+  device: "auto"
+  use_amp: false
+  batch_size: 4
+  grad_accum_steps: 2
+  epochs: 60
+  lr: 1.0e-4
+  weight_decay: 5.0e-2
+  warmup_epochs: 5
+  min_lr: 1.0e-6
+  loss: "dice_bce"
+  dice_weight: 0.5
+  bce_weight: 0.5
